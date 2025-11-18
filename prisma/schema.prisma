@@ -1,0 +1,104 @@
+// Prisma schema for Mentor Matchmaking Orchestrator
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Mentor Profile
+model MentorProfile {
+  id                String   @id @default(cuid())
+  memberId          String   @unique
+  headline          String
+  bioMarkdown       String   @db.Text
+  expertiseTagsJson String   @db.Json // Array of expertise tags
+  capacity          Int      @default(3) // Max mentees
+  availabilityJson  String   @db.Json // Availability preferences
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  matchCandidatesAsMentor MatchCandidate[] @relation("MentorCandidates")
+  finalMatchesAsMentor    MatchFinal[]     @relation("MentorFinalMatches")
+
+  @@index([memberId])
+}
+
+// Mentee Profile
+model MenteeProfile {
+  id                      String   @id @default(cuid())
+  memberId                String   @unique
+  goalsMarkdown           String   @db.Text
+  interestTagsJson        String   @db.Json // Array of interest tags
+  preferredMentorTraitsJson String @db.Json // Preferred mentor characteristics
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  // Relations
+  matchCandidatesAsMentee MatchCandidate[] @relation("MenteeCandidates")
+  finalMatchesAsMentee    MatchFinal[]     @relation("MenteeFinalMatches")
+
+  @@index([memberId])
+}
+
+// Match Cohort (e.g., "Spring 2026 Mentoring Round")
+model MatchCohort {
+  id                  String   @id @default(cuid())
+  communityId         String?  // Optional: link to community
+  name                String
+  descriptionMarkdown String   @db.Text
+  status              String   @default("draft") // draft, matching, finalized
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  // Relations
+  candidates   MatchCandidate[]
+  finalMatches MatchFinal[]
+
+  @@index([status])
+}
+
+// Match Candidate (potential matches)
+model MatchCandidate {
+  id                 String   @id @default(cuid())
+  cohortId           String
+  mentorId           String
+  menteeId           String
+  compatibilityScore Float    // 0-1 score
+  criteriaJson       String   @db.Json // Breakdown of scoring criteria
+  status             String   @default("pending") // pending, accepted, rejected
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  // Relations
+  cohort MatchCohort    @relation(fields: [cohortId], references: [id], onDelete: Cascade)
+  mentor MentorProfile  @relation("MentorCandidates", fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee MenteeProfile  @relation("MenteeCandidates", fields: [menteeId], references: [id], onDelete: Cascade)
+
+  @@unique([cohortId, mentorId, menteeId])
+  @@index([cohortId, status])
+  @@index([compatibilityScore])
+}
+
+// Match Final (accepted matches)
+model MatchFinal {
+  id        String   @id @default(cuid())
+  cohortId  String
+  mentorId  String
+  menteeId  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  cohort MatchCohort    @relation(fields: [cohortId], references: [id], onDelete: Cascade)
+  mentor MentorProfile  @relation("MentorFinalMatches", fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee MenteeProfile  @relation("MenteeFinalMatches", fields: [menteeId], references: [id], onDelete: Cascade)
+
+  @@unique([cohortId, menteeId]) // One mentee per cohort
+  @@index([cohortId])
+  @@index([mentorId])
+}
