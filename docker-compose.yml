@@ -18,6 +18,51 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    networks:
+      - mentor-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: mentor-matchmaking-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - mentor-network
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mentor-matchmaking-app
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: "postgresql://postgres:postgres@postgres:5432/mentor_matchmaking?schema=public"
+      REDIS_URL: "redis://redis:6379"
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - mentor-network
+    # Uncomment to run migrations on startup
+    # command: sh -c "npx prisma migrate deploy && node server.js"
 
 volumes:
   postgres_data:
+  redis_data:
+
+networks:
+  mentor-network:
+    driver: bridge

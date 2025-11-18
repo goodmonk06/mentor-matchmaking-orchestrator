@@ -18,31 +18,45 @@ model MentorProfile {
   expertiseTagsJson String   @db.Json // Array of expertise tags
   capacity          Int      @default(3) // Max mentees
   availabilityJson  String   @db.Json // Availability preferences
+  isActive          Boolean  @default(true)
+  metadataJson      String   @db.Json @default("{}") // Additional metadata
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
   // Relations
-  matchCandidatesAsMentor MatchCandidate[] @relation("MentorCandidates")
-  finalMatchesAsMentor    MatchFinal[]     @relation("MentorFinalMatches")
+  matchCandidatesAsMentor MatchCandidate[]         @relation("MentorCandidates")
+  finalMatchesAsMentor    MatchFinal[]             @relation("MentorFinalMatches")
+  sessionsAsMentor        MentorSession[]          @relation("MentorSessions")
+  availability            MentorAvailability[]
+  feedbackReceived        SessionFeedback[]        @relation("MentorFeedback")
+  communicationPreference CommunicationPreference?
 
   @@index([memberId])
+  @@index([isActive])
 }
 
 // Mentee Profile
 model MenteeProfile {
-  id                      String   @id @default(cuid())
-  memberId                String   @unique
-  goalsMarkdown           String   @db.Text
-  interestTagsJson        String   @db.Json // Array of interest tags
-  preferredMentorTraitsJson String @db.Json // Preferred mentor characteristics
-  createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  id                        String   @id @default(cuid())
+  memberId                  String   @unique
+  goalsMarkdown             String   @db.Text
+  interestTagsJson          String   @db.Json // Array of interest tags
+  preferredMentorTraitsJson String   @db.Json // Preferred mentor characteristics
+  isActive                  Boolean  @default(true)
+  metadataJson              String   @db.Json @default("{}") // Additional metadata
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
 
   // Relations
-  matchCandidatesAsMentee MatchCandidate[] @relation("MenteeCandidates")
-  finalMatchesAsMentee    MatchFinal[]     @relation("MenteeFinalMatches")
+  matchCandidatesAsMentee MatchCandidate[]         @relation("MenteeCandidates")
+  finalMatchesAsMentee    MatchFinal[]             @relation("MenteeFinalMatches")
+  sessionsAsMentee        MentorSession[]          @relation("MenteeSessions")
+  feedbackGiven           SessionFeedback[]        @relation("MenteeFeedback")
+  goalProgress            GoalProgress[]
+  communicationPreference CommunicationPreference?
 
   @@index([memberId])
+  @@index([isActive])
 }
 
 // Match Cohort (e.g., "Spring 2026 Mentoring Round")
@@ -90,15 +104,188 @@ model MatchFinal {
   cohortId  String
   mentorId  String
   menteeId  String
+  status    String   @default("active") // active, paused, completed, cancelled
+  startDate DateTime @default(now())
+  endDate   DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   // Relations
-  cohort MatchCohort    @relation(fields: [cohortId], references: [id], onDelete: Cascade)
-  mentor MentorProfile  @relation("MentorFinalMatches", fields: [mentorId], references: [id], onDelete: Cascade)
-  mentee MenteeProfile  @relation("MenteeFinalMatches", fields: [menteeId], references: [id], onDelete: Cascade)
+  cohort       MatchCohort       @relation(fields: [cohortId], references: [id], onDelete: Cascade)
+  mentor       MentorProfile     @relation("MentorFinalMatches", fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee       MenteeProfile     @relation("MenteeFinalMatches", fields: [menteeId], references: [id], onDelete: Cascade)
+  sessions     MentorSession[]
+  matchHistory MatchHistory[]
+  matchMetrics MatchMetrics?
 
   @@unique([cohortId, menteeId]) // One mentee per cohort
   @@index([cohortId])
   @@index([mentorId])
+  @@index([status])
+}
+
+// Mentor Session (individual mentoring meetings)
+model MentorSession {
+  id              String    @id @default(cuid())
+  matchId         String
+  mentorId        String
+  menteeId        String
+  title           String
+  descriptionMarkdown String? @db.Text
+  scheduledStart  DateTime
+  scheduledEnd    DateTime
+  actualStart     DateTime?
+  actualEnd       DateTime?
+  status          String    @default("scheduled") // scheduled, in_progress, completed, cancelled, no_show
+  location        String?   // URL for video call or physical location
+  agendaJson      String    @db.Json @default("[]") // Array of agenda items
+  notesMarkdown   String?   @db.Text
+  outcomeJson     String    @db.Json @default("{}") // Session outcomes and action items
+  cancelReason    String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  // Relations
+  match    MatchFinal        @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  mentor   MentorProfile     @relation("MentorSessions", fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee   MenteeProfile     @relation("MenteeSessions", fields: [menteeId], references: [id], onDelete: Cascade)
+  feedback SessionFeedback[]
+
+  @@index([matchId])
+  @@index([status])
+  @@index([scheduledStart])
+}
+
+// Session Feedback (ratings and comments after sessions)
+model SessionFeedback {
+  id              String   @id @default(cuid())
+  sessionId       String
+  mentorId        String
+  menteeId        String
+  submittedBy     String   // "mentor" or "mentee"
+  rating          Int      // 1-5 stars
+  feedbackText    String?  @db.Text
+  tagsJson        String   @db.Json @default("[]") // Array of feedback tags (e.g., "helpful", "prepared", "engaging")
+  isPrivate       Boolean  @default(false) // If true, only visible to admins
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  session MentorSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  mentor  MentorProfile @relation("MentorFeedback", fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee  MenteeProfile @relation("MenteeFeedback", fields: [menteeId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([mentorId])
+  @@index([menteeId])
+  @@index([rating])
+}
+
+// Mentor Availability (time slots when mentor is available)
+model MentorAvailability {
+  id           String   @id @default(cuid())
+  mentorId     String
+  dayOfWeek    Int      // 0-6 (Sunday-Saturday)
+  startTime    String   // HH:MM format
+  endTime      String   // HH:MM format
+  timezone     String   @default("UTC")
+  isRecurring  Boolean  @default(true)
+  validFrom    DateTime @default(now())
+  validUntil   DateTime?
+  metadataJson String   @db.Json @default("{}") // Additional metadata (e.g., preferred meeting types)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  mentor MentorProfile @relation(fields: [mentorId], references: [id], onDelete: Cascade)
+
+  @@index([mentorId])
+  @@index([dayOfWeek])
+}
+
+// Match History (audit trail of match state changes)
+model MatchHistory {
+  id          String   @id @default(cuid())
+  matchId     String
+  eventType   String   // created, accepted, paused, resumed, completed, cancelled
+  eventData   String   @db.Json // Additional context about the event
+  performedBy String?  // memberId of who performed the action
+  notes       String?  @db.Text
+  createdAt   DateTime @default(now())
+
+  // Relations
+  match MatchFinal @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId])
+  @@index([eventType])
+  @@index([createdAt])
+}
+
+// Goal Progress (track mentee goal achievement)
+model GoalProgress {
+  id                String   @id @default(cuid())
+  menteeId          String
+  goalTitle         String
+  goalDescription   String   @db.Text
+  targetDate        DateTime?
+  status            String   @default("in_progress") // not_started, in_progress, completed, abandoned
+  progressPercent   Int      @default(0) // 0-100
+  milestonesJson    String   @db.Json @default("[]") // Array of milestones
+  notesMarkdown     String?  @db.Text
+  completedAt       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  mentee MenteeProfile @relation(fields: [menteeId], references: [id], onDelete: Cascade)
+
+  @@index([menteeId])
+  @@index([status])
+}
+
+// Communication Preference (how mentor/mentee prefer to communicate)
+model CommunicationPreference {
+  id                    String   @id @default(cuid())
+  mentorId              String?  @unique
+  menteeId              String?  @unique
+  preferredChannels     String   @db.Json // Array: ["video", "chat", "email", "phone"]
+  preferredTools        String   @db.Json // Array: ["zoom", "meet", "teams", "slack"]
+  responseTimeExpectation String? // e.g., "within 24 hours", "same day"
+  communicationStyle    String?  // e.g., "formal", "casual", "structured"
+  bestTimeToContact     String?  // e.g., "weekday mornings", "evenings"
+  additionalNotes       String?  @db.Text
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  // Relations
+  mentor MentorProfile? @relation(fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee MenteeProfile? @relation(fields: [menteeId], references: [id], onDelete: Cascade)
+}
+
+// Match Metrics (quality metrics for mentor-mentee pairs)
+model MatchMetrics {
+  id                      String   @id @default(cuid())
+  matchId                 String   @unique
+  totalSessions           Int      @default(0)
+  completedSessions       Int      @default(0)
+  cancelledSessions       Int      @default(0)
+  averageMentorRating     Float?   // Average rating from mentee
+  averageMenteeRating     Float?   // Average rating from mentor (engagement, preparedness)
+  lastSessionDate         DateTime?
+  nextScheduledSession    DateTime?
+  goalsAchieved           Int      @default(0)
+  goalsInProgress         Int      @default(0)
+  overallHealthScore      Float?   // 0-1 composite score of match quality
+  matchQualityTrend       String?  // improving, stable, declining
+  notesMarkdown           String?  @db.Text
+  metricsJson             String   @db.Json @default("{}") // Additional custom metrics
+  lastCalculatedAt        DateTime @default(now())
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  // Relations
+  match MatchFinal @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([overallHealthScore])
+  @@index([lastSessionDate])
 }
